@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TraceLens</title>
+  <link rel="stylesheet" href="/styles.css?v=4" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="toggle-sidebar-btn" class="icon-btn" title="Toggle Sidebar (B)" aria-label="Toggle Sidebar">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+        <div class="brand">
+          <svg class="brand-logo" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="2" y="3" width="5" height="2.2" rx="1.1" fill="currentColor" opacity="0.9"/>
+            <rect x="5" y="6.9" width="7" height="2.2" rx="1.1" fill="currentColor"/>
+            <rect x="3" y="10.8" width="11" height="2.2" rx="1.1" fill="currentColor" opacity="0.55"/>
+          </svg>
+          <span class="brand-name">TraceLens</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="search-box">
+          <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5L13.8 13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <input id="step-search-input" type="search" placeholder="Search prompts, tools, outputs… (/)" data-i18n-placeholder="searchSteps" />
+          <span id="search-match-count" class="search-count hidden">0/0</span>
+          <button id="search-prev-btn" class="mini-btn hidden" title="Previous match">↑</button>
+          <button id="search-next-btn" class="mini-btn hidden" title="Next match">↓</button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <label class="btn btn-subtle upload-label" for="file-upload-input" title="Open .jsonl, .jsonl.zst, or .json">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 10V2.5M5 5l3-3 3 3M2.5 11.5v1.5a1 1 0 001 1h9a1 1 0 001-1v-1.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span data-i18n="openFile">Open File</span>
+        </label>
+        <input id="file-upload-input" type="file" accept=".jsonl,.zst,.json,.txt" class="sr-only" />
+
+        <button id="lang-toggle-btn" class="btn btn-ghost" title="Switch EN / 中文">中文</button>
+        <button id="theme-toggle-btn" class="icon-btn" title="Toggle Light / Dark Theme" aria-label="Toggle Theme">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5a5.5 5.5 0 010 11V2.5z" fill="currentColor"/></svg>
+        </button>
+        <button id="toggle-inspector-btn" class="btn btn-ghost" title="Toggle Inspector Panel">
+          <span data-i18n="inspector">Inspector</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Body -->
+    <div class="workbench">
+      <!-- Left Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-header">
+          <div class="sidebar-title-row">
+            <h2 data-i18n="sessions">Sessions</h2>
+            <div class="sidebar-actions">
+              <span id="session-count-badge" class="pill-count">0</span>
+              <button id="refresh-sessions-btn" class="icon-btn icon-btn-sm" title="Rescan local sessions" aria-label="Refresh sessions">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M13.5 8a5.5 5.5 0 11-1.4-3.67M13.5 2.5v2.7h-2.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+          <input id="session-filter-input" class="sidebar-search" type="search" placeholder="Filter sessions…" data-i18n-placeholder="filterSessions" />
+          <div id="agent-filter-pills" class="agent-pills">
+            <button class="agent-pill active" data-agent="all" data-i18n="all">All</button>
+            <button class="agent-pill" data-agent="codex" title="OpenAI Codex">
+              <svg class="agent-ico agent-ico-codex" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M21.2 9.9a5.4 5.4 0 00-.46-4.43 5.46 5.46 0 00-5.88-2.62A5.4 5.4 0 0010.8 1a5.46 5.46 0 00-5.21 3.78 5.4 5.4 0 00-3.61 2.62 5.46 5.46 0 00.67 6.4 5.4 5.4 0 00.46 4.43 5.46 5.46 0 005.88 2.62A5.4 5.4 0 0013.2 23a5.46 5.46 0 005.21-3.78 5.4 5.4 0 003.61-2.62 5.46 5.46 0 00-.82-6.7z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                <path d="M12 6.8v10.4M7.5 9.4l9 5.2M16.5 9.4l-9 5.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <span>Codex</span>
+            </button>
+            <button class="agent-pill" data-agent="claude" title="Anthropic Claude Code">
+              <svg class="agent-ico agent-ico-claude" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 2.5v19M4.8 6.2l14.4 11.6M19.2 6.2L4.8 17.8M2.5 12h19" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+              </svg>
+              <span>Claude</span>
+            </button>
+            <button class="agent-pill" data-agent="antigravity" title="Google Antigravity">
+              <svg class="agent-ico agent-ico-antigravity" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 2.5L14.4 9.6L21.5 12L14.4 14.4L12 21.5L9.6 14.4L2.5 12L9.6 9.6L12 2.5Z" fill="currentColor"/>
+              </svg>
+              <span>AGY</span>
+            </button>
+          </div>
+        </div>
+        <div id="session-list" class="session-list" role="listbox" aria-label="Trajectory sessions"></div>
+      </aside>
+
+      <!-- Center Workspace -->
+      <main id="main-workspace" class="main-workspace">
+        <div id="empty-state" class="empty-state hidden">
+          <div class="empty-card">
+            <h2 data-i18n="emptyTitle">Select or Drop an Agent Trajectory</h2>
+            <p data-i18n="emptyDesc">Supports Codex (.jsonl / .jsonl.zst), Claude Code (.jsonl), and Antigravity transcripts.</p>
+          </div>
+        </div>
+
+        <div id="trajectory-container" class="trajectory-container">
+          <!-- Session Summary Header -->
+          <section id="session-hero" class="session-hero"></section>
+
+          <!-- 2-Level Timeline -->
+          <section class="timeline-card">
+            <div class="timeline-header">
+              <div class="timeline-title-group">
+                <span class="timeline-title" data-i18n="timelineTitle">Timeline</span>
+                <span id="timeline-scope-label" class="timeline-scope-label"></span>
+              </div>
+              <div class="timeline-controls">
+                <div class="tl-seg-btns" role="group" aria-label="Timeline scope">
+                  <button id="tl-mode-focus" class="tl-ctrl-btn" data-tl-mode="focus" data-i18n="tlTurnFocus">Turn</button>
+                  <button id="tl-mode-all" class="tl-ctrl-btn" data-tl-mode="all" data-i18n="tlFullTrace">All</button>
+                </div>
+                <div class="tl-seg-btns" role="group" aria-label="Timeline layout">
+                  <button id="tl-layout-lanes" class="tl-ctrl-btn" data-tl-layout="lanes" data-i18n="tlLanes">Lanes</button>
+                  <button id="tl-layout-strip" class="tl-ctrl-btn" data-tl-layout="strip" data-i18n="tlStrip">Strip</button>
+                </div>
+                <div class="tl-seg-btns" id="tl-zoom-group">
+                  <button id="tl-zoom-out" class="tl-ctrl-btn" title="Zoom out">−</button>
+                  <span id="tl-zoom-val" class="tl-zoom-val">1x</span>
+                  <button id="tl-zoom-in" class="tl-ctrl-btn" title="Zoom in">+</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="timeline-minimap" class="timeline-minimap" aria-label="Turn overview minimap"></div>
+
+            <div id="timeline-turn-nav" class="timeline-turn-nav hidden">
+              <button id="tl-prev-turn-btn" class="mini-btn" title="Previous Turn">‹</button>
+              <span id="tl-turn-nav-label" class="tl-turn-nav-label"></span>
+              <button id="tl-next-turn-btn" class="mini-btn" title="Next Turn">›</button>
+            </div>
+
+            <div id="timeline-strip" class="timeline-strip" aria-label="Execution timeline detail"></div>
+
+            <!-- Custom Draggable Overview Scrubber (replaces native range input) -->
+            <div id="timeline-scrubber" class="timeline-scrubber hidden" aria-label="Timeline viewport scrubber">
+              <div id="timeline-scrubber-track" class="tl-scrubber-track">
+                <div id="timeline-scrubber-thumb" class="tl-scrubber-thumb"></div>
+              </div>
+            </div>
+
+            <div class="timeline-legend">
+              <span class="leg-item"><i class="dot dot-user"></i><span data-i18n="kindUser">User</span></span>
+              <span class="leg-item"><i class="dot dot-thinking"></i><span data-i18n="kindThinking">Thinking</span></span>
+              <span class="leg-item"><i class="dot dot-tool"></i><span data-i18n="kindTool">Tool</span></span>
+              <span class="leg-item"><i class="dot dot-subagent"></i><span data-i18n="kindSubagent">Subagent</span></span>
+              <span class="leg-item"><i class="dot dot-assistant"></i><span data-i18n="kindAssistant">Assistant</span></span>
+              <span class="leg-item"><i class="dot dot-error"></i><span data-i18n="kindError">Error</span></span>
+            </div>
+          </section>
+
+          <!-- View Tabs & Filters -->
+          <section class="toolbar-row">
+            <div class="view-tabs" role="tablist">
+              <button class="view-tab active" data-view="stream" role="tab" aria-selected="true" data-i18n="tabStream">Stream</button>
+              <button class="view-tab" data-view="flow" role="tab" aria-selected="false" data-i18n="tabFlow">Tools &amp; Agents</button>
+              <button class="view-tab" data-view="analytics" role="tab" aria-selected="false" data-i18n="tabAnalytics">Analytics</button>
+            </div>
+
+            <div class="filter-controls">
+              <div id="kind-filters" class="kind-filters">
+                <button class="filter-chip active" data-kind="all" data-i18n="filterAll">All</button>
+                <button class="filter-chip" data-kind="dialogue" data-i18n="filterDialogue">Dialogue</button>
+                <button class="filter-chip" data-kind="tool" data-i18n="filterTools">Tools</button>
+                <button class="filter-chip" data-kind="thinking" data-i18n="filterThinking">Thinking</button>
+                <button class="filter-chip" data-kind="subagent" data-i18n="filterSubagents">Subagents</button>
+                <button class="filter-chip" data-kind="error" data-i18n="filterErrors">Errors</button>
+              </div>
+              <div class="expand-actions">
+                <button id="expand-all-btn" class="btn btn-xs" data-i18n="expandAll">Expand</button>
+                <button id="collapse-all-btn" class="btn btn-xs" data-i18n="collapseAll">Collapse</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- View Panels -->
+          <div id="view-stream" class="view-panel"></div>
+          <div id="view-flow" class="view-panel hidden"></div>
+          <div id="view-analytics" class="view-panel hidden"></div>
+        </div>
+      </main>
+
+      <!-- Right Inspector Drawer -->
+      <aside id="inspector" class="inspector">
+        <div class="inspector-header">
+          <div class="inspector-title-wrap">
+            <span class="inspector-title" data-i18n="stepInspector">Inspector</span>
+            <span id="inspector-meta-badge" class="inspector-badge"></span>
+            <button id="close-inspector-btn" class="icon-btn icon-btn-sm" title="Close Inspector" aria-label="Close Inspector">✕</button>
+          </div>
+          <div class="inspector-tabs">
+            <button class="insp-tab active" data-insp-tab="formatted" data-i18n="formatted">Formatted</button>
+            <button class="insp-tab" data-insp-tab="raw" data-i18n="rawJson">Raw JSONL</button>
+          </div>
+        </div>
+        <div id="inspector-body" class="inspector-body">
+          <div class="inspector-placeholder" data-i18n="inspectorEmpty">Select any step or timeline segment to inspect inputs, outputs, diffs, and raw JSONL.</div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Drag & Drop Overlay -->
+    <div id="drop-overlay" class="drop-overlay hidden">
+      <div class="drop-box">
+        <div class="drop-text" data-i18n="dropHint">Drop Codex (.jsonl / .jsonl.zst), Claude (.jsonl), or JSON trajectory</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js?v=4"></script>
+</body>
+</html>
