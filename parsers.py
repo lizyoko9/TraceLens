@@ -1408,3 +1408,68 @@ def parse_records(
     if fmt == "antigravity":
         return parse_antigravity_records(records, traj_id, file_path, file_size)
     return parse_generic_records(records, traj_id, file_path, file_size)
+
+
+def unwrap_json_object(obj: Any) -> list[tuple[int, dict[str, Any]]]:
+    """Extract an event list from a wrapped JSON object payload."""
+    if not isinstance(obj, dict):
+        return []
+    for key in ("messages", "steps", "events", "trajectory", "history", "turns"):
+        val = obj.get(key)
+        if isinstance(val, list) and val and isinstance(val[0], dict):
+            return [(i + 1, item) for i, item in enumerate(val) if isinstance(item, dict)]
+    return [(1, obj)]
+
+
+def parse_text_payload(filename: str, text: str, raw_size: int, traj_id: str) -> dict[str, Any]:
+    """Parse raw JSON or JSONL trajectory text into a normalized trajectory object."""
+    safe_name = os.path.basename(filename or "uploaded.jsonl")
+    stripped = text.strip()
+    if stripped.startswith("["):
+        arr = json.loads(stripped)
+        records = [(i + 1, item) for i, item in enumerate(arr) if isinstance(item, dict)]
+    elif stripped.startswith("{") and "\n" not in stripped:
+        obj = json.loads(stripped)
+        records = unwrap_json_object(obj)
+    elif stripped.startswith("{"):
+        try:
+            obj = json.loads(stripped)
+            records = unwrap_json_object(obj)
+        except json.JSONDecodeError:
+            records = parse_jsonl_text(text.splitlines())
+    else:
+        records = parse_jsonl_text(text.splitlines())
+
+    traj = parse_records(records, traj_id, f"upload://{safe_name}", raw_size)
+    if not traj.get("title") or traj["title"] == "Untitled Session":
+        traj["title"] = safe_name
+    return traj
+
+
+def trajectory_to_session_meta(
+    traj: dict[str, Any],
+    *,
+    is_demo: bool = False,
+    is_uploaded: bool = False,
+    mtime_ms: int = 0,
+) -> dict[str, Any]:
+    """Build sidebar session metadata from a parsed trajectory dict."""
+    default_project = "Demo" if is_demo else "Uploaded"
+    default_name = "demo.jsonl" if is_demo else "upload.jsonl"
+    return {
+        "id": traj["id"],
+        "agent": traj["agent"],
+        "title": traj["title"],
+        "project": os.path.basename((traj.get("cwd") or "").rstrip("/")) or default_project,
+        "cwd": traj.get("cwd"),
+        "gitBranch": traj.get("gitBranch"),
+        "model": traj.get("model"),
+        "sessionId": traj.get("sessionId"),
+        "fileName": os.path.basename(traj.get("filePath") or default_name),
+        "filePath": traj.get("filePath"),
+        "fileSize": traj.get("fileSize", 0),
+        "mtimeMs": mtime_ms,
+        "startedAt": traj.get("startedAt"),
+        "isDemo": is_demo,
+        "isUploaded": is_uploaded,
+    }

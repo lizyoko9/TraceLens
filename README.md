@@ -47,6 +47,17 @@ Then open <http://127.0.0.1:8765>.
 python3 tests/test_parsers_and_server.py
 ```
 
+### Static Hosting (GitHub Pages / Cloudflare Pages)
+
+TraceLens automatically falls back to a browser-only mode (via prebuilt demos + Pyodide / `fzstd` for local file uploads) when no `server.py` API is present:
+
+- **Build static bundle locally**:
+  ```bash
+  python3 scripts/build_static.py --out dist
+  ```
+- **GitHub Pages**: Push to `main` and set **Settings → Pages → Source** to **GitHub Actions** (configured in `.github/workflows/pages.yml`).
+- **Cloudflare Pages**: Connect the repository with build command `python3 scripts/build_static.py --out dist` and output directory `dist`.
+
 ## Project Structure
 
 ```text
@@ -54,9 +65,14 @@ python3 tests/test_parsers_and_server.py
 ├── server.py                      # Local HTTP server, session discovery & upload API
 ├── parsers.py                     # Codex / Claude / Antigravity / generic parsers
 ├── samples.py                     # Built-in demo trajectories
+├── scripts/
+│   └── build_static.py            # Static bundle builder for GitHub / Cloudflare Pages
+├── .github/workflows/
+│   └── pages.yml                  # GitHub Pages deployment workflow
 ├── static/
 │   ├── index.html                 # 3-pane workbench shell
 │   ├── styles.css                 # Dark & light themes, timeline & inspector styles
+│   ├── browser-runtime.js         # Server / browser Pyodide dual-mode adapter
 │   └── app.js                     # Timeline, views, XML tag renderer & keyboard nav
 ├── tests/
 │   └── test_parsers_and_server.py # Unit & HTTP integration tests

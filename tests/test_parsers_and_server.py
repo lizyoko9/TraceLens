@@ -10,10 +10,12 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from parsers import detect_agent_format, parse_jsonl_text, parse_records, parse_trajectory_file
+from parsers import detect_agent_format, parse_jsonl_text, parse_records, parse_text_payload, parse_trajectory_file, trajectory_to_session_meta
 from samples import SAMPLE_CLAUDE_LINES, SAMPLE_CODEX_LINES
+from scripts.build_static import build_static
 from server import discover_sessions, get_trajectory_by_id, handle_upload_payload, TrajectoryHandler
 from http.server import ThreadingHTTPServer
+import tempfile
 
 
 class TestTrajectoryParsers(unittest.TestCase):
@@ -109,6 +111,25 @@ class TestTrajectoryParsers(unittest.TestCase):
         self.assertEqual(traj["summary"]["totalTokens"]["total"], 150)
         tool_step = [s for s in traj["turns"][0]["steps"] if s["kind"] == "tool"][0]
         self.assertEqual(tool_step["tool"]["output"], "3 passed in 0.2s")
+
+    def test_parse_text_payload_and_static_bundle(self):
+        traj = parse_text_payload("sample.jsonl", "\n".join(SAMPLE_CODEX_LINES), 123, "upload:test1")
+        meta = trajectory_to_session_meta(traj, is_uploaded=True, mtime_ms=42)
+        self.assertEqual(meta["id"], "upload:test1")
+        self.assertTrue(meta["isUploaded"])
+        self.assertEqual(meta["mtimeMs"], 42)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            build_static(tmpdir)
+            for fname in ("index.html", "styles.css", "app.js", "browser-runtime.js", "parsers.py", "samples.py", "demos.json", ".nojekyll"):
+                self.assertTrue(os.path.isfile(os.path.join(tmpdir, fname)), f"Missing {fname}")
+            with open(os.path.join(tmpdir, "demos.json"), "r", encoding="utf-8") as f:
+                demos_payload = json.load(f)
+            self.assertGreaterEqual(len(demos_payload["sessions"]), 2)
+            with open(os.path.join(tmpdir, "index.html"), "r", encoding="utf-8") as f:
+                html = f.read()
+            self.assertIn("./styles.css", html)
+            self.assertIn("./app.js", html)
 
     def test_local_real_sessions_discovery_and_parse(self):
         sessions = discover_sessions()

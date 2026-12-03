@@ -1,3 +1,9 @@
+import {
+  fetchSessionsCompat,
+  fetchTrajectoryCompat,
+  uploadFileCompat,
+} from "./browser-runtime.js?v=5";
+
 const I18N = {
   en: {
     brandSub: "Agent Trajectory Viewer",
@@ -472,8 +478,7 @@ function applyThemeAndLang() {
 }
 
 async function fetchSessions() {
-  const res = await fetch("/api/sessions");
-  const data = await res.json();
+  const data = await fetchSessionsCompat();
   state.sessions = data.sessions || [];
   renderSessionList();
 
@@ -547,13 +552,13 @@ function renderSessionList() {
 async function loadTrajectory(id) {
   state.activeSessionId = id;
   renderSessionList();
-  const res = await fetch(`/api/trajectory?id=${encodeURIComponent(id)}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    $("#view-stream").innerHTML = `<div class="section-card">Failed to load trajectory: ${esc(err.error)}</div>`;
+  let traj;
+  try {
+    traj = await fetchTrajectoryCompat(id);
+  } catch (err) {
+    $("#view-stream").innerHTML = `<div class="section-card">Failed to load trajectory: ${esc(err.message || String(err))}</div>`;
     return;
   }
-  const traj = await res.json();
   state.trajectory = traj;
   state.stepById.clear();
   state.expandedTurns.clear();
@@ -1252,28 +1257,19 @@ function renderInspector() {
 }
 
 async function uploadFile(file) {
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  const uploadTextEl = $(".upload-label span");
+  const setStatus = (msg) => {
+    if (uploadTextEl) uploadTextEl.textContent = msg;
+  };
+  try {
+    const data = await uploadFileCompat(file, setStatus);
+    await fetchSessions();
+    await loadTrajectory(data.id);
+  } catch (err) {
+    alert(`Upload failed: ${err.message || String(err)}`);
+  } finally {
+    if (uploadTextEl) uploadTextEl.textContent = t("openFile");
   }
-  const b64 = btoa(binary);
-
-  const res = await fetch("/api/upload", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename: file.name, contentBase64: b64 }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: res.statusText }));
-    alert(`Upload failed: ${err.error}`);
-    return;
-  }
-  const data = await res.json();
-  await fetchSessions();
-  await loadTrajectory(data.id);
 }
 
 function showInspectorPanel() {

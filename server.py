@@ -24,9 +24,9 @@ from parsers import (
     _extract_codex_text,
     _extract_prompt_summary,
     _is_boilerplate_user_msg,
-    parse_jsonl_text,
-    parse_records,
+    parse_text_payload,
     parse_trajectory_file,
+    trajectory_to_session_meta,
 )
 from samples import get_builtin_demos
 
@@ -281,45 +281,15 @@ def discover_sessions() -> list[dict[str, Any]]:
     items.sort(key=lambda x: x.get("mtimeMs", 0), reverse=True)
 
     # Append uploaded & built-in demos
-    uploaded_items = []
-    for uid, traj in _UPLOADED.items():
-        uploaded_items.append({
-            "id": uid,
-            "agent": traj["agent"],
-            "title": traj["title"],
-            "project": os.path.basename((traj.get("cwd") or "").rstrip("/")) or "Uploaded",
-            "cwd": traj.get("cwd"),
-            "gitBranch": traj.get("gitBranch"),
-            "model": traj.get("model"),
-            "sessionId": traj.get("sessionId"),
-            "fileName": os.path.basename(traj.get("filePath") or "upload.jsonl"),
-            "filePath": traj.get("filePath"),
-            "fileSize": traj.get("fileSize", 0),
-            "mtimeMs": int(time.time() * 1000),
-            "startedAt": traj.get("startedAt"),
-            "isDemo": False,
-            "isUploaded": True,
-        })
-
-    demo_items = []
-    for did, traj in _DEMOS.items():
-        demo_items.append({
-            "id": did,
-            "agent": traj["agent"],
-            "title": traj["title"],
-            "project": os.path.basename((traj.get("cwd") or "").rstrip("/")) or "Demo",
-            "cwd": traj.get("cwd"),
-            "gitBranch": traj.get("gitBranch"),
-            "model": traj.get("model"),
-            "sessionId": traj.get("sessionId"),
-            "fileName": os.path.basename(traj.get("filePath") or "demo.jsonl"),
-            "filePath": traj.get("filePath"),
-            "fileSize": traj.get("fileSize", 0),
-            "mtimeMs": 0,
-            "startedAt": traj.get("startedAt"),
-            "isDemo": True,
-            "isUploaded": False,
-        })
+    now_ms = int(time.time() * 1000)
+    uploaded_items = [
+        trajectory_to_session_meta(traj, is_uploaded=True, mtime_ms=now_ms)
+        for traj in _UPLOADED.values()
+    ]
+    demo_items = [
+        trajectory_to_session_meta(traj, is_demo=True, mtime_ms=0)
+        for traj in _DEMOS.values()
+    ]
 
     return uploaded_items + items + demo_items
 
@@ -352,16 +322,6 @@ def get_trajectory_by_id(traj_id: str) -> dict[str, Any] | None:
     return traj
 
 
-def _unwrap_json_object(obj: Any) -> list[tuple[int, dict[str, Any]]]:
-    if not isinstance(obj, dict):
-        return []
-    for key in ("messages", "steps", "events", "trajectory", "history", "turns"):
-        val = obj.get(key)
-        if isinstance(val, list) and val and isinstance(val[0], dict):
-            return [(i + 1, item) for i, item in enumerate(val) if isinstance(item, dict)]
-    return [(1, obj)]
-
-
 def handle_upload_payload(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     safe_name = os.path.basename(filename or "uploaded.jsonl")
     if safe_name.endswith(".zst"):
@@ -370,26 +330,8 @@ def handle_upload_payload(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     else:
         text = raw_bytes.decode("utf-8", errors="replace")
 
-    stripped = text.strip()
-    if stripped.startswith("["):
-        arr = json.loads(stripped)
-        records = [(i + 1, item) for i, item in enumerate(arr) if isinstance(item, dict)]
-    elif stripped.startswith("{") and "\n" not in stripped:
-        obj = json.loads(stripped)
-        records = _unwrap_json_object(obj)
-    elif stripped.startswith("{"):
-        try:
-            obj = json.loads(stripped)
-            records = _unwrap_json_object(obj)
-        except json.JSONDecodeError:
-            records = parse_jsonl_text(text.splitlines())
-    else:
-        records = parse_jsonl_text(text.splitlines())
-
     uid = "upload:" + hashlib.sha1(f"{safe_name}:{time.time_ns()}".encode()).hexdigest()[:12]
-    traj = parse_records(records, uid, f"upload://{safe_name}", len(raw_bytes))
-    if not traj.get("title") or traj["title"] == "Untitled Session":
-        traj["title"] = safe_name
+    traj = parse_text_payload(safe_name, text, len(raw_bytes), uid)
     _UPLOADED[uid] = traj
     return traj
 
