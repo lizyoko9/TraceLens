@@ -1,19 +1,16 @@
 /**
  * Dual-mode runtime for TraceLens:
  * - Server mode: delegates to local `server.py` HTTP endpoints (`/api/*`).
- * - Browser mode: runs `parsers.py` + `samples.py` directly inside Pyodide (WASM)
- *   for static hosting on GitHub Pages / Cloudflare Pages.
+ * - Browser mode: runs `parsers.py` + `samples.py` inside a Pyodide Web Worker
+ *   for static hosting on GitHub Pages / Cloudflare Pages without blocking UI.
  */
-
-const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FZSTD_URL = "https://cdn.jsdelivr.net/npm/fzstd@0.1.1/esm/index.mjs";
 
 let runtimeMode = null; // "server" | "browser"
 let browserInitialized = false;
-let pyodidePromise = null;
-let pyodideApi = null;
-let fzstdPromise = null;
+let workerInstance = null;
+let workerReqSeq = 0;
 let uploadSeq = 0;
+const pendingWorkerReqs = new Map();
 
 const browserTrajectories = new Map();
 const browserUploadedMetas = [];
@@ -28,66 +25,60 @@ function isJsonResponse(res) {
   return ct.includes("application/json");
 }
 
-async function ensureFzstd() {
-  if (!fzstdPromise) {
-    fzstdPromise = import(FZSTD_URL);
+function resetWorker(err) {
+  if (workerInstance) {
+    workerInstance.terminate();
+    workerInstance = null;
   }
-  return fzstdPromise;
+  for (const [, pending] of pendingWorkerReqs) {
+    pending.reject(err || new Error("Parser worker terminated"));
+  }
+  pendingWorkerReqs.clear();
 }
 
-async function ensurePyodide(onStatus) {
-  if (pyodideApi) return pyodideApi;
-  if (!pyodidePromise) {
-    pyodidePromise = (async () => {
-      onStatus?.("Loading Python runtime (first run)…");
-      const [{ loadPyodide }, parsersRes, samplesRes] = await Promise.all([
-        import(`${PYODIDE_BASE}pyodide.mjs`),
-        fetch("./parsers.py", { cache: "no-store" }),
-        fetch("./samples.py", { cache: "no-store" }),
-      ]);
-      if (!parsersRes.ok || !samplesRes.ok) {
-        throw new Error("Missing parsers.py or samples.py for browser mode");
+function getWorker() {
+  if (!workerInstance) {
+    workerInstance = new Worker("./pyodide-worker.js?v=6", { type: "module" });
+    workerInstance.addEventListener("message", (event) => {
+      const { id, type, message, jsonText, error } = event.data || {};
+      const pending = pendingWorkerReqs.get(id);
+      if (!pending) return;
+
+      if (type === "status") {
+        pending.onStatus?.(message);
+        return;
       }
-      const [parsersCode, samplesCode] = await Promise.all([
-        parsersRes.text(),
-        samplesRes.text(),
-      ]);
-
-      const pyodide = await loadPyodide({ indexURL: PYODIDE_BASE });
-      pyodide.FS.writeFile("parsers.py", parsersCode);
-      pyodide.FS.writeFile("samples.py", samplesCode);
-
-      await pyodide.runPythonAsync(`
-import json
-import time
-from parsers import parse_text_payload, trajectory_to_session_meta
-from samples import get_builtin_demos
-
-def _tl_builtin_demos_json():
-    demos = get_builtin_demos()
-    sessions = [
-        trajectory_to_session_meta(traj, is_demo=True, mtime_ms=0)
-        for traj in demos.values()
-    ]
-    return json.dumps({"demos": demos, "sessions": sessions}, ensure_ascii=False)
-
-def _tl_parse_upload_json(filename, text, raw_size, uid):
-    traj = parse_text_payload(filename, text, int(raw_size), uid)
-    meta = trajectory_to_session_meta(traj, is_uploaded=True, mtime_ms=int(time.time() * 1000))
-    return json.dumps({"trajectory": traj, "meta": meta}, ensure_ascii=False)
-`);
-
-      pyodideApi = {
-        builtinDemosJson: pyodide.globals.get("_tl_builtin_demos_json"),
-        parseUploadJson: pyodide.globals.get("_tl_parse_upload_json"),
-      };
-      return pyodideApi;
-    })().catch((err) => {
-      pyodidePromise = null;
-      throw err;
+      pendingWorkerReqs.delete(id);
+      if (type === "error") {
+        pending.reject(new Error(error || "Browser parser failed"));
+        return;
+      }
+      if (type === "result") {
+        try {
+          pending.resolve(JSON.parse(jsonText));
+        } catch (parseErr) {
+          pending.reject(parseErr);
+        }
+      }
+    });
+    workerInstance.addEventListener("error", (event) => {
+      resetWorker(new Error(event?.message || "Browser parser worker error"));
     });
   }
-  return pyodidePromise;
+  return workerInstance;
+}
+
+function callWorker(payload, onStatus, transferList = []) {
+  return new Promise((resolve, reject) => {
+    const id = ++workerReqSeq;
+    pendingWorkerReqs.set(id, { resolve, reject, onStatus });
+    try {
+      getWorker().postMessage({ id, ...payload }, transferList);
+    } catch (err) {
+      pendingWorkerReqs.delete(id);
+      reject(err);
+    }
+  });
 }
 
 function populateDemos(payload) {
@@ -128,11 +119,10 @@ export async function fetchSessionsCompat(onStatus) {
       return { sessions: getAllBrowserSessions(), mode: "browser" };
     }
   } catch {
-    // No prebuilt demos.json: compute demos via Pyodide
+    // No prebuilt demos.json: compute demos via Pyodide worker
   }
 
-  const api = await ensurePyodide(onStatus);
-  const payload = JSON.parse(api.builtinDemosJson());
+  const payload = await callWorker({ type: "builtinDemos" }, onStatus);
   populateDemos(payload);
   return { sessions: getAllBrowserSessions(), mode: "browser" };
 }
@@ -156,28 +146,21 @@ export async function fetchTrajectoryCompat(id) {
 
 export async function uploadFileCompat(file, onStatus) {
   const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
 
   if (runtimeMode === "browser") {
-    let textBytes = bytes;
-    if (file.name.toLowerCase().endsWith(".zst")) {
-      onStatus?.("Decompressing .zst…");
-      const { decompress } = await ensureFzstd();
-      textBytes = decompress(bytes);
-    }
-
-    const text = new TextDecoder("utf-8").decode(textBytes);
-    const api = await ensurePyodide(onStatus);
-    onStatus?.("Parsing trajectory…");
-
     uploadSeq += 1;
     const uid = `upload:local-${Date.now().toString(36)}-${uploadSeq}`;
-    const result = JSON.parse(api.parseUploadJson(file.name, text, bytes.length, uid));
+    const result = await callWorker(
+      { type: "parseUpload", filename: file.name, buffer: buf, uid },
+      onStatus,
+      [buf]
+    );
     browserTrajectories.set(result.trajectory.id, result.trajectory);
     browserUploadedMetas.unshift(result.meta);
     return { id: result.trajectory.id, trajectory: result.trajectory };
   }
 
+  const bytes = new Uint8Array(buf);
   let binary = "";
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {

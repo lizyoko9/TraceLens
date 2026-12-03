@@ -75,6 +75,7 @@ TraceLens automatically falls back to a browser-only mode (via prebuilt demos + 
 │   ├── index.html                 # 3-pane workbench shell
 │   ├── styles.css                 # Dark & light themes, timeline & inspector styles
 │   ├── browser-runtime.js         # Server / browser Pyodide dual-mode adapter
+│   ├── pyodide-worker.js          # Background Web Worker for browser-side parsing
 │   └── app.js                     # Timeline, views, XML tag renderer & keyboard nav
 ├── tests/
 │   └── test_parsers_and_server.py # Unit & HTTP integration tests

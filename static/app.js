@@ -2,7 +2,7 @@ import {
   fetchSessionsCompat,
   fetchTrajectoryCompat,
   uploadFileCompat,
-} from "./browser-runtime.js?v=5";
+} from "./browser-runtime.js?v=6";
 
 const I18N = {
   en: {
@@ -888,11 +888,12 @@ function renderStepCard(step) {
   }
 
   let bodyHtml = "";
-  if (step.tool) {
-    const inpText = formatAny(step.tool.input);
-    const outText = formatAny(step.tool.output);
-    const diffHtml = step.tool.diff ? renderDiff(step.tool.diff) : "";
-    bodyHtml = `
+  if (!isCollapsed) {
+    if (step.tool) {
+      const inpText = formatAny(step.tool.input);
+      const outText = formatAny(step.tool.output);
+      const diffHtml = step.tool.diff ? renderDiff(step.tool.diff) : "";
+      bodyHtml = `
       ${diffHtml}
       <div class="tool-io-grid">
         <div class="io-box">
@@ -905,8 +906,9 @@ function renderStepCard(step) {
         </div>
       </div>
     `;
-  } else {
-    bodyHtml = `<div class="prose-block">${renderRichContent(step.content || step.summary || "")}</div>`;
+    } else {
+      bodyHtml = `<div class="prose-block">${renderRichContent(step.content || step.summary || "")}</div>`;
+    }
   }
 
   return `
@@ -929,20 +931,24 @@ function renderStepCard(step) {
   `;
 }
 
+function getVisibleTurnSteps(turn) {
+  const q = state.searchQuery.trim().toLowerCase();
+  return turn.steps.filter((step) => {
+    if (!stepMatchesKind(step)) return false;
+    if (q && !stepTextForSearch(step).includes(q)) return false;
+    return true;
+  });
+}
+
 function renderStreamView() {
   const traj = state.trajectory;
   const container = $("#view-stream");
   if (!traj) return;
 
-  const q = state.searchQuery.trim().toLowerCase();
   const blocks = [];
 
   for (const turn of traj.turns) {
-    const visibleSteps = turn.steps.filter((step) => {
-      if (!stepMatchesKind(step)) return false;
-      if (q && !stepTextForSearch(step).includes(q)) return false;
-      return true;
-    });
+    const visibleSteps = getVisibleTurnSteps(turn);
 
     if (visibleSteps.length === 0) continue;
 
@@ -950,6 +956,7 @@ function renderStreamView() {
     const tok = turn.tokens || {};
     const tokText = tok.total ? `${fmtCompact(tok.total)} tok` : "";
     const durText = turn.durationMs !== undefined && turn.durationMs !== null ? fmtDuration(turn.durationMs) : "";
+    const stepsHtml = isCollapsed ? "" : visibleSteps.map(renderStepCard).join("");
 
     blocks.push(`
       <article class="turn-card ${isCollapsed ? "collapsed" : ""}" data-turn-id="${esc(turn.id)}">
@@ -965,8 +972,8 @@ function renderStreamView() {
             <span>${visibleSteps.length} steps</span>
           </div>
         </div>
-        <div class="turn-steps">
-          ${visibleSteps.map(renderStepCard).join("")}
+        <div class="turn-steps" data-rendered="${isCollapsed ? "false" : "true"}">
+          ${stepsHtml}
         </div>
       </article>
     `);
@@ -1512,9 +1519,21 @@ function wireEvents() {
     if (turnHead) {
       const card = turnHead.closest(".turn-card");
       const tid = card.dataset.turnId;
-      if (state.expandedTurns.has(tid)) state.expandedTurns.delete(tid);
-      else state.expandedTurns.add(tid);
-      card.classList.toggle("collapsed");
+      if (state.expandedTurns.has(tid)) {
+        state.expandedTurns.delete(tid);
+        card.classList.add("collapsed");
+      } else {
+        state.expandedTurns.add(tid);
+        const stepsEl = card.querySelector(".turn-steps");
+        if (stepsEl && stepsEl.dataset.rendered !== "true" && state.trajectory) {
+          const turn = state.trajectory.turns.find((tn) => tn.id === tid);
+          if (turn) {
+            stepsEl.innerHTML = getVisibleTurnSteps(turn).map(renderStepCard).join("");
+            stepsEl.dataset.rendered = "true";
+          }
+        }
+        card.classList.remove("collapsed");
+      }
       return;
     }
 
@@ -1526,7 +1545,13 @@ function wireEvents() {
       else state.expandedSteps.add(sid);
       state.selectedStepId = sid;
       showInspectorPanel();
-      renderStreamView();
+      const step = state.stepById.get(sid);
+      if (step) {
+        document.querySelectorAll(".step-card.selected").forEach((el) => el.classList.remove("selected"));
+        card.outerHTML = renderStepCard(step);
+      } else {
+        renderStreamView();
+      }
       renderTimeline();
       renderInspector();
     }

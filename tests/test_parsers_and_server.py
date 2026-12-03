@@ -121,7 +121,7 @@ class TestTrajectoryParsers(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             build_static(tmpdir)
-            for fname in ("index.html", "styles.css", "app.js", "browser-runtime.js", "parsers.py", "samples.py", "demos.json", ".nojekyll"):
+            for fname in ("index.html", "styles.css", "app.js", "browser-runtime.js", "pyodide-worker.js", "parsers.py", "samples.py", "demos.json", ".nojekyll"):
                 self.assertTrue(os.path.isfile(os.path.join(tmpdir, fname)), f"Missing {fname}")
             with open(os.path.join(tmpdir, "demos.json"), "r", encoding="utf-8") as f:
                 demos_payload = json.load(f)
