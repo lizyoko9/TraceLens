@@ -4,6 +4,8 @@ A fast, zero-dependency local web viewer for inspecting **Codex**, **Claude Code
 
 Instead of grepping raw `.jsonl` / `.jsonl.zst` files, TraceLens normalizes agent runs into turns, paired tool call/result blocks, colorized diffs, multi-agent message flows, and a two-level zoomable timeline.
 
+**[Live Demo (GitHub Pages)](https://lizyoko9.github.io/TraceLens/)** — explore the built-in samples or drag-and-drop your own `.jsonl` / `.jsonl.zst` / `.json` trajectory directly in your browser (all parsing runs client-side; files never leave your machine).
+
 ![TraceLens Stream & Diff Inspector (Dark)](docs/preview-stream.png)
 
 ![TraceLens Tools & Multi-Agent View (Light)](docs/preview-tools-light.png)
@@ -55,7 +57,7 @@ TraceLens automatically falls back to a browser-only mode (via prebuilt demos + 
   ```bash
   python3 scripts/build_static.py --out dist
   ```
-- **GitHub Pages**: Push to `main` and set **Settings → Pages → Source** to **GitHub Actions** (configured in `.github/workflows/pages.yml`).
+- **GitHub Pages**: Push to `main` and set **Settings → Pages → Source** to **GitHub Actions** (configured in `.github/workflows/pages.yml`), then open <https://lizyoko9.github.io/TraceLens/>.
 - **Cloudflare Pages**: Connect the repository with build command `python3 scripts/build_static.py --out dist` and output directory `dist`.
 
 ## Project Structure
