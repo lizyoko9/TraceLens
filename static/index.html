@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>TraceLens</title>
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -88,6 +88,17 @@
               <span>AGY</span>
             </button>
           </div>
+        </div>
+        <div id="sidebar-drop-guide" class="sidebar-guide hidden">
+          <div class="sidebar-guide-text" data-i18n="sidebarDropHint">Drop your own .jsonl / .jsonl.zst / .json file anywhere to inspect locally.</div>
+          <details class="sidebar-guide-paths">
+            <summary data-i18n="whereAreLogs">Where are my agent logs?</summary>
+            <ul>
+              <li><strong>Codex</strong> <code>~/.codex/sessions/</code></li>
+              <li><strong>Claude Code</strong> <code>~/.claude/projects/</code></li>
+              <li><strong>Antigravity</strong> <code>~/.gemini/antigravity/brain/*/…/transcript.jsonl</code></li>
+            </ul>
+          </details>
         </div>
         <div id="session-list" class="session-list" role="listbox" aria-label="Trajectory sessions"></div>
       </aside>
@@ -212,8 +223,17 @@
         <div class="drop-text" data-i18n="dropHint">Drop Codex (.jsonl / .jsonl.zst), Claude (.jsonl), or JSON trajectory</div>
       </div>
     </div>
+
+    <!-- Parse Progress Overlay -->
+    <div id="parse-overlay" class="drop-overlay hidden" role="status" aria-live="polite">
+      <div class="parse-box">
+        <div class="parse-spinner" aria-hidden="true"></div>
+        <div id="parse-status-text" class="parse-title" data-i18n="parsingLocal">Parsing trajectory…</div>
+        <div class="parse-sub" data-i18n="parsingPrivacy">Parsed locally in your browser — files never leave your machine.</div>
+      </div>
+    </div>
   </div>
 
-  <script type="module" src="./app.js?v=6"></script>
+  <script type="module" src="./app.js?v=7"></script>
 </body>
 </html>

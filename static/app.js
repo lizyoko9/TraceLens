@@ -60,6 +60,11 @@ const I18N = {
     tlFullTrace: "All",
     tlLanes: "Lanes",
     tlStrip: "Strip",
+    sidebarDropHint: "Drop your own .jsonl / .jsonl.zst / .json file anywhere to inspect locally.",
+    whereAreLogs: "Where are my agent logs?",
+    parsingLocal: "Parsing trajectory…",
+    parsingPrivacy: "Parsed locally in your browser — files never leave your machine.",
+    diffExpandHint: "Expand inline · Full view in Inspector",
   },
   zh: {
     brandSub: "Agent 轨迹可视化工具",
@@ -116,12 +121,29 @@ const I18N = {
     tlFullTrace: "全局视图",
     tlLanes: "多泳道",
     tlStrip: "紧凑单行",
+    sidebarDropHint: "将本地 .jsonl / .jsonl.zst / .json 日志拖到页面任意位置即可离线查看。",
+    whereAreLogs: "Agent 日志文件在哪里？",
+    parsingLocal: "正在解析轨迹…",
+    parsingPrivacy: "文件仅在本地浏览器解析，不会上传到任何服务器。",
+    diffExpandHint: "点击展开 · 右侧检查器可看完整 Diff",
   },
 };
 
+function detectDefaultLang() {
+  const navLang = (navigator.language || "").toLowerCase();
+  return navLang.startsWith("zh") ? "zh" : "en";
+}
+
+function detectDefaultTheme() {
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+    return "light";
+  }
+  return "dark";
+}
+
 const state = {
-  lang: localStorage.getItem("tracelens_lang") || "en",
-  theme: localStorage.getItem("tracelens_theme") || "dark",
+  lang: localStorage.getItem("tracelens_lang") || detectDefaultLang(),
+  theme: localStorage.getItem("tracelens_theme") || detectDefaultTheme(),
   sessions: [],
   sessionFilter: "",
   agentFilter: "all",
@@ -131,12 +153,14 @@ const state = {
   kindFilter: "all",
   searchQuery: "",
   searchMatches: [],
+  searchMatchSet: new Set(),
   searchCursor: -1,
   selectedStepId: null,
   inspectorTab: "formatted",
   expandedTurns: new Set(),
   expandedSteps: new Set(),
   stepById: new Map(),
+  searchTextByStepId: new Map(),
   tlMode: "all",
   tlLayout: "lanes",
   tlZoom: 1,
@@ -464,6 +488,27 @@ function renderDiff(diffText) {
   return `<div class="diff-box">${html}</div>`;
 }
 
+function renderInlineDiffSummary(diffText) {
+  if (!diffText) return "";
+  let adds = 0;
+  let dels = 0;
+  for (const line of String(diffText).split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++")) adds += 1;
+    else if (line.startsWith("-") && !line.startsWith("---")) dels += 1;
+  }
+  return `
+    <details class="inline-diff-details">
+      <summary class="inline-diff-summary">
+        <span class="inline-diff-label">${t("diff")}</span>
+        <span class="diff-stat-add">+${adds}</span>
+        <span class="diff-stat-del">−${dels}</span>
+        <span class="inline-diff-hint">${t("diffExpandHint")}</span>
+      </summary>
+      ${renderDiff(diffText)}
+    </details>
+  `;
+}
+
 function applyThemeAndLang() {
   document.documentElement.setAttribute("data-theme", state.theme);
   $("#lang-toggle-btn").textContent = state.lang === "en" ? "中文" : "EN";
@@ -480,6 +525,11 @@ function applyThemeAndLang() {
 async function fetchSessions() {
   const data = await fetchSessionsCompat();
   state.sessions = data.sessions || [];
+  const guide = $("#sidebar-drop-guide");
+  if (guide) {
+    const hasLocalSessions = data.mode === "server" && state.sessions.some((s) => !s.isDemo);
+    guide.classList.toggle("hidden", hasLocalSessions);
+  }
   renderSessionList();
 
   if (!state.activeSessionId && state.sessions.length > 0) {
@@ -561,6 +611,8 @@ async function loadTrajectory(id) {
   }
   state.trajectory = traj;
   state.stepById.clear();
+  state.searchTextByStepId.clear();
+  state.searchMatchSet.clear();
   state.expandedTurns.clear();
   state.expandedSteps.clear();
   state.selectedStepId = null;
@@ -805,16 +857,21 @@ function stepMatchesKind(step) {
 }
 
 function stepTextForSearch(step) {
+  const cached = state.searchTextByStepId.get(step.id);
+  if (cached !== undefined) return cached;
   const parts = [step.title, step.summary, step.content, step.actor, step.recipient];
   if (step.tool) {
     parts.push(step.tool.name, formatAny(step.tool.input), formatAny(step.tool.output));
   }
-  return parts.filter(Boolean).join("\n").toLowerCase();
+  const text = parts.filter(Boolean).join("\n").toLowerCase();
+  state.searchTextByStepId.set(step.id, text);
+  return text;
 }
 
 function computeSearchMatches() {
   const q = state.searchQuery.trim().toLowerCase();
   state.searchMatches = [];
+  state.searchMatchSet = new Set();
   state.searchCursor = -1;
   if (!q || !state.trajectory) {
     $("#search-match-count").classList.add("hidden");
@@ -826,6 +883,7 @@ function computeSearchMatches() {
     for (const step of turn.steps) {
       if (stepTextForSearch(step).includes(q)) {
         state.searchMatches.push(step.id);
+        state.searchMatchSet.add(step.id);
       }
     }
   }
@@ -870,7 +928,7 @@ function jumpToStep(stepId, openInspector = true) {
 function renderStepCard(step) {
   const isCollapsed = !state.expandedSteps.has(step.id);
   const isSelected = state.selectedStepId === step.id;
-  const isHit = state.searchMatches.includes(step.id);
+  const isHit = state.searchMatchSet.has(step.id);
   const isCurHit = isHit && state.searchMatches[state.searchCursor] === step.id;
   const kindCls = step.isError ? "step-kind-error" : `step-kind-${step.kind}`;
   const badgeCls = step.isError ? "badge-error" : `badge-${step.kind}`;
@@ -892,7 +950,7 @@ function renderStepCard(step) {
     if (step.tool) {
       const inpText = formatAny(step.tool.input);
       const outText = formatAny(step.tool.output);
-      const diffHtml = step.tool.diff ? renderDiff(step.tool.diff) : "";
+      const diffHtml = step.tool.diff ? renderInlineDiffSummary(step.tool.diff) : "";
       bodyHtml = `
       ${diffHtml}
       <div class="tool-io-grid">
@@ -1265,9 +1323,14 @@ function renderInspector() {
 
 async function uploadFile(file) {
   const uploadTextEl = $(".upload-label span");
+  const parseOverlay = $("#parse-overlay");
+  const parseStatusEl = $("#parse-status-text");
   const setStatus = (msg) => {
     if (uploadTextEl) uploadTextEl.textContent = msg;
+    if (parseStatusEl) parseStatusEl.textContent = msg;
   };
+  if (parseStatusEl) parseStatusEl.textContent = t("parsingLocal");
+  if (parseOverlay) parseOverlay.classList.remove("hidden");
   try {
     const data = await uploadFileCompat(file, setStatus);
     await fetchSessions();
@@ -1275,6 +1338,7 @@ async function uploadFile(file) {
   } catch (err) {
     alert(`Upload failed: ${err.message || String(err)}`);
   } finally {
+    if (parseOverlay) parseOverlay.classList.add("hidden");
     if (uploadTextEl) uploadTextEl.textContent = t("openFile");
   }
 }
@@ -1583,18 +1647,31 @@ function wireEvents() {
     setTimeout(() => (btn.textContent = old), 1200);
   });
 
-  $("#step-search-input").addEventListener("input", (e) => {
-    state.searchQuery = e.target.value;
+  let searchDebounceTimer = null;
+  const runSearch = () => {
+    searchDebounceTimer = null;
     computeSearchMatches();
     if (state.searchQuery.trim() && state.view !== "stream") {
       switchView("stream");
     } else {
       renderStreamView();
     }
+  };
+
+  $("#step-search-input").addEventListener("input", (e) => {
+    state.searchQuery = e.target.value;
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(runSearch, 150);
   });
 
   $("#step-search-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && state.searchMatches.length > 0) {
+    if (e.key === "Enter") {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+        runSearch();
+      }
+      if (state.searchMatches.length === 0) return;
       e.preventDefault();
       if (e.shiftKey) {
         state.searchCursor = (state.searchCursor - 1 + state.searchMatches.length) % state.searchMatches.length;
