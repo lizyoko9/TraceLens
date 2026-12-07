@@ -7,3 +7,5 @@ __pycache__/
 venv/
 *.log
 dist/
+build/
+*.egg-info/

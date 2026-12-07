@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tracelens"
+version = "0.1.0"
+description = "Zero-dependency local web viewer for Codex, Claude Code, Antigravity, and generic AI coding-agent trajectories."
+readme = "README.md"
+requires-python = ">=3.9"
+
+[project.scripts]
+tracelens = "server:main"
+
+[tool.setuptools]
+py-modules = ["server", "parsers", "samples"]
+packages = ["static"]
+
+[tool.setuptools.package-data]
+static = ["*"]

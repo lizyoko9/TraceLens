@@ -1,8 +1,10 @@
 import {
+  deleteUploadedSessionCompat,
   fetchSessionsCompat,
   fetchTrajectoryCompat,
+  getRuntimeMode,
   uploadFileCompat,
-} from "./browser-runtime.js?v=6";
+} from "./browser-runtime.js?v=8";
 
 const I18N = {
   en: {
@@ -65,6 +67,16 @@ const I18N = {
     parsingLocal: "Parsing trajectory…",
     parsingPrivacy: "Parsed locally in your browser — files never leave your machine.",
     diffExpandHint: "Expand inline · Full view in Inspector",
+    shortcutsTitle: "Keyboard Shortcuts",
+    scSearch: "Focus step search",
+    scNextPrev: "Next / previous step",
+    scToggleStep: "Expand / collapse selected step",
+    scNextError: "Jump to next error",
+    scTurnNav: "Previous / next turn",
+    scSidebar: "Toggle sidebar",
+    scInspector: "Toggle inspector",
+    scHelp: "Show / hide shortcuts",
+    deleteUpload: "Remove cached upload",
   },
   zh: {
     brandSub: "Agent 轨迹可视化工具",
@@ -126,6 +138,16 @@ const I18N = {
     parsingLocal: "正在解析轨迹…",
     parsingPrivacy: "文件仅在本地浏览器解析，不会上传到任何服务器。",
     diffExpandHint: "点击展开 · 右侧检查器可看完整 Diff",
+    shortcutsTitle: "键盘快捷键",
+    scSearch: "聚焦步骤搜索框",
+    scNextPrev: "上一步 / 下一步",
+    scToggleStep: "展开 / 折叠当前步骤",
+    scNextError: "跳转到下一个报错",
+    scTurnNav: "上一轮 / 下一轮",
+    scSidebar: "展开 / 收起左侧栏",
+    scInspector: "展开 / 收起详情面板",
+    scHelp: "显示 / 隐藏快捷键说明",
+    deleteUpload: "删除本地缓存",
   },
 };
 
@@ -522,6 +544,27 @@ function applyThemeAndLang() {
   });
 }
 
+function readUrlHash() {
+  const raw = (window.location.hash || "").replace(/^#/, "");
+  if (!raw) return { session: null, step: null };
+  const params = new URLSearchParams(raw);
+  return {
+    session: params.get("session"),
+    step: params.get("step"),
+  };
+}
+
+function syncUrlHash(sessionId, stepId) {
+  const params = new URLSearchParams();
+  if (sessionId) params.set("session", sessionId);
+  if (stepId) params.set("step", stepId);
+  const encoded = params.toString();
+  const nextHash = encoded ? `#${encoded}` : "";
+  if (window.location.hash !== nextHash) {
+    window.history.replaceState(null, "", nextHash || window.location.pathname + window.location.search);
+  }
+}
+
 async function fetchSessions() {
   const data = await fetchSessionsCompat();
   state.sessions = data.sessions || [];
@@ -533,9 +576,11 @@ async function fetchSessions() {
   renderSessionList();
 
   if (!state.activeSessionId && state.sessions.length > 0) {
-    // Prefer first real local session, or demo if none
-    const first = state.sessions.find((s) => !s.isDemo) || state.sessions[0];
-    await loadTrajectory(first.id);
+    const hash = readUrlHash();
+    const fromHash = hash.session ? state.sessions.find((s) => s.id === hash.session) : null;
+    // Prefer URL hash match, else first real local/uploaded session, or demo if none
+    const first = fromHash || state.sessions.find((s) => !s.isDemo) || state.sessions[0];
+    await loadTrajectory(first.id, hash.step);
   } else if (state.sessions.length === 0) {
     $("#empty-state").classList.remove("hidden");
     $("#trajectory-container").classList.add("hidden");
@@ -586,6 +631,7 @@ function renderSessionList() {
             ${s.isDemo ? `<span class="demo-pill">DEMO</span>` : ""}
             ${s.isUploaded ? `<span class="demo-pill">UPLOAD</span>` : ""}
             <span style="margin-left:auto;font-size:10.5px;color:var(--text-dim);font-family:var(--font-mono)">${esc(fmtBytes(s.fileSize))}</span>
+            ${s.isUploaded && getRuntimeMode() === "browser" ? `<span class="session-del-btn" data-del-sid="${esc(s.id)}" role="button" tabindex="0" title="${esc(t("deleteUpload"))}">×</span>` : ""}
           </div>
           <div class="session-title">${esc(s.title)}</div>
           <div class="session-meta">
@@ -599,7 +645,7 @@ function renderSessionList() {
     .join("");
 }
 
-async function loadTrajectory(id) {
+async function loadTrajectory(id, targetStepId = null) {
   state.activeSessionId = id;
   renderSessionList();
   let traj;
@@ -643,6 +689,11 @@ async function loadTrajectory(id) {
   computeSearchMatches();
   renderActiveView();
   renderInspector();
+  syncUrlHash(state.activeSessionId, state.selectedStepId);
+
+  if (targetStepId && state.stepById.has(targetStepId)) {
+    jumpToStep(targetStepId, true);
+  }
 }
 
 function renderHero() {
@@ -918,6 +969,7 @@ function jumpToStep(stepId, openInspector = true) {
   }
   renderTimeline();
   if (openInspector) renderInspector();
+  syncUrlHash(state.activeSessionId, state.selectedStepId);
 
   requestAnimationFrame(() => {
     const el = document.querySelector(`.step-card[data-step-id="${CSS.escape(stepId)}"]`);
@@ -1408,7 +1460,17 @@ function wireEvents() {
     renderSessionList();
   });
 
-  $("#session-list").addEventListener("click", (e) => {
+  $("#session-list").addEventListener("click", async (e) => {
+    const delBtn = e.target.closest("[data-del-sid]");
+    if (delBtn) {
+      e.stopPropagation();
+      const delId = delBtn.dataset.delSid;
+      await deleteUploadedSessionCompat(delId);
+      const wasActive = state.activeSessionId === delId;
+      if (wasActive) state.activeSessionId = null;
+      await fetchSessions();
+      return;
+    }
     const btn = e.target.closest(".session-item");
     if (!btn) return;
     loadTrajectory(btn.dataset.sid);
@@ -1618,6 +1680,7 @@ function wireEvents() {
       }
       renderTimeline();
       renderInspector();
+      syncUrlHash(state.activeSessionId, state.selectedStepId);
     }
   });
 
@@ -1727,17 +1790,71 @@ function wireEvents() {
     if (file) uploadFile(file);
   });
 
+  // Shortcuts modal
+  const shortcutsModal = $("#shortcuts-modal");
+  const toggleShortcutsModal = (force) => {
+    if (!shortcutsModal) return;
+    if (typeof force === "boolean") shortcutsModal.classList.toggle("hidden", !force);
+    else shortcutsModal.classList.toggle("hidden");
+  };
+  $("#shortcuts-btn")?.addEventListener("click", () => toggleShortcutsModal());
+  $("#close-shortcuts-btn")?.addEventListener("click", () => toggleShortcutsModal(false));
+  shortcutsModal?.addEventListener("click", (e) => {
+    if (e.target === shortcutsModal) toggleShortcutsModal(false);
+  });
+
+  // URL hash navigation
+  window.addEventListener("hashchange", async () => {
+    const hash = readUrlHash();
+    if (!hash.session) return;
+    if (hash.session !== state.activeSessionId && state.sessions.some((s) => s.id === hash.session)) {
+      await loadTrajectory(hash.session, hash.step);
+    } else if (hash.step && hash.step !== state.selectedStepId && state.stepById.has(hash.step)) {
+      jumpToStep(hash.step, true);
+    }
+  });
+
   // Keyboard shortcuts
   window.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const inInput = ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName || "");
+
+    if (e.key === "Escape") {
+      if (shortcutsModal && !shortcutsModal.classList.contains("hidden")) {
+        toggleShortcutsModal(false);
+        return;
+      }
+      if (inInput) {
+        document.activeElement.blur();
+      }
+      return;
+    }
+
     if (e.key === "/" && !inInput) {
       e.preventDefault();
       $("#step-search-input").focus();
       return;
     }
     if (inInput) return;
+
+    if (e.key === "?") {
+      e.preventDefault();
+      toggleShortcutsModal();
+      return;
+    }
+    if (e.key === "b" || e.key === "B") {
+      e.preventDefault();
+      $("#toggle-sidebar-btn").click();
+      return;
+    }
+    if (e.key === "i" || e.key === "I") {
+      e.preventDefault();
+      $("#toggle-inspector-btn").click();
+      return;
+    }
+    if (!state.trajectory) return;
+
     if (e.key === "j" || e.key === "k") {
-      if (!state.trajectory) return;
       const allIds = [];
       state.trajectory.turns.forEach((tn) => tn.steps.forEach((s) => allIds.push(s.id)));
       if (!allIds.length) return;
@@ -1747,6 +1864,44 @@ function wireEvents() {
           ? Math.min(allIds.length - 1, curIdx + 1)
           : Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
       jumpToStep(allIds[nextIdx], true);
+      return;
+    }
+    if (e.key === "Enter" && state.selectedStepId) {
+      const sid = state.selectedStepId;
+      const step = state.stepById.get(sid);
+      if (!step) return;
+      e.preventDefault();
+      if (state.expandedSteps.has(sid)) state.expandedSteps.delete(sid);
+      else state.expandedSteps.add(sid);
+      const card = document.querySelector(`.step-card[data-step-id="${CSS.escape(sid)}"]`);
+      if (card) card.outerHTML = renderStepCard(step);
+      else renderStreamView();
+      return;
+    }
+    if (e.key === "e" || e.key === "E") {
+      const errIds = [];
+      state.trajectory.turns.forEach((tn) =>
+        tn.steps.forEach((s) => {
+          if (s.isError) errIds.push(s.id);
+        })
+      );
+      if (!errIds.length) return;
+      e.preventDefault();
+      state.errCursor = (state.errCursor + 1) % errIds.length;
+      showInspectorPanel();
+      jumpToStep(errIds[state.errCursor], true);
+      return;
+    }
+    if (e.key === "[" || e.key === "]") {
+      const turns = state.trajectory.turns || [];
+      if (!turns.length) return;
+      e.preventDefault();
+      const delta = e.key === "]" ? 1 : -1;
+      const nextTurnIdx = Math.max(0, Math.min(turns.length - 1, state.activeTurnIndex + delta));
+      const targetTurn = turns[nextTurnIdx];
+      if (targetTurn && targetTurn.steps.length > 0) {
+        jumpToStep(targetTurn.steps[0].id, false);
+      }
     }
   });
 }

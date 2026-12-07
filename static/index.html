@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>TraceLens</title>
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=6" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -45,7 +45,8 @@
         <button id="theme-toggle-btn" class="icon-btn" title="Toggle Light / Dark Theme" aria-label="Toggle Theme">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5a5.5 5.5 0 010 11V2.5z" fill="currentColor"/></svg>
         </button>
-        <button id="toggle-inspector-btn" class="btn btn-ghost" title="Toggle Inspector Panel">
+        <button id="shortcuts-btn" class="icon-btn" title="Keyboard Shortcuts (?)" aria-label="Keyboard Shortcuts">?</button>
+        <button id="toggle-inspector-btn" class="btn btn-ghost" title="Toggle Inspector Panel (I)">
           <span data-i18n="inspector">Inspector</span>
         </button>
       </div>
@@ -232,8 +233,28 @@
         <div class="parse-sub" data-i18n="parsingPrivacy">Parsed locally in your browser — files never leave your machine.</div>
       </div>
     </div>
+
+    <!-- Keyboard Shortcuts Modal -->
+    <div id="shortcuts-modal" class="drop-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+      <div class="shortcuts-box">
+        <div class="shortcuts-head">
+          <span id="shortcuts-title" class="shortcuts-title" data-i18n="shortcutsTitle">Keyboard Shortcuts</span>
+          <button id="close-shortcuts-btn" class="icon-btn icon-btn-sm" aria-label="Close">✕</button>
+        </div>
+        <div class="shortcuts-grid">
+          <div class="shortcut-row"><kbd>/</kbd><span data-i18n="scSearch">Focus step search</span></div>
+          <div class="shortcut-row"><kbd>j</kbd> / <kbd>k</kbd><span data-i18n="scNextPrev">Next / previous step</span></div>
+          <div class="shortcut-row"><kbd>Enter</kbd><span data-i18n="scToggleStep">Expand / collapse selected step</span></div>
+          <div class="shortcut-row"><kbd>e</kbd><span data-i18n="scNextError">Jump to next error</span></div>
+          <div class="shortcut-row"><kbd>[</kbd> / <kbd>]</kbd><span data-i18n="scTurnNav">Previous / next turn</span></div>
+          <div class="shortcut-row"><kbd>b</kbd><span data-i18n="scSidebar">Toggle sidebar</span></div>
+          <div class="shortcut-row"><kbd>i</kbd><span data-i18n="scInspector">Toggle inspector</span></div>
+          <div class="shortcut-row"><kbd>?</kbd><span data-i18n="scHelp">Show / hide shortcuts</span></div>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <script type="module" src="./app.js?v=7"></script>
+  <script type="module" src="./app.js?v=8"></script>
 </body>
 </html>

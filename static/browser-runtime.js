@@ -2,8 +2,13 @@
  * Dual-mode runtime for TraceLens:
  * - Server mode: delegates to local `server.py` HTTP endpoints (`/api/*`).
  * - Browser mode: runs `parsers.py` + `samples.py` inside a Pyodide Web Worker
- *   for static hosting on GitHub Pages / Cloudflare Pages without blocking UI.
+ *   for static hosting on GitHub Pages / Cloudflare Pages without blocking UI,
+ *   and persists uploaded trajectories locally in IndexedDB.
  */
+
+const IDB_NAME = "tracelens_browser_v1";
+const IDB_STORE = "uploads";
+const MAX_SAVED_UPLOADS = 10;
 
 let runtimeMode = null; // "server" | "browser"
 let browserInitialized = false;
@@ -13,7 +18,7 @@ let uploadSeq = 0;
 const pendingWorkerReqs = new Map();
 
 const browserTrajectories = new Map();
-const browserUploadedMetas = [];
+let browserUploadedMetas = [];
 let browserDemoMetas = [];
 
 function getAllBrowserSessions() {
@@ -23,6 +28,94 @@ function getAllBrowserSessions() {
 function isJsonResponse(res) {
   const ct = (res.headers.get("content-type") || "").toLowerCase();
   return ct.includes("application/json");
+}
+
+function openUploadDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("IndexedDB unavailable"));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE, { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("Failed to open IndexedDB"));
+  });
+}
+
+async function idbLoadUploads() {
+  try {
+    const db = await openUploadDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? req.result : [];
+        rows.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+        resolve(rows);
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function idbSaveUpload(record) {
+  try {
+    const db = await openUploadDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      const store = tx.objectStore(IDB_STORE);
+      store.put(record);
+      const getAllReq = store.getAll();
+      getAllReq.onsuccess = () => {
+        const rows = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+        if (rows.length > MAX_SAVED_UPLOADS) {
+          rows.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+          for (const stale of rows.slice(MAX_SAVED_UPLOADS)) {
+            store.delete(stale.id);
+          }
+        }
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    // Storage quota or private browsing: keep in memory only
+  }
+}
+
+async function idbDeleteUpload(id) {
+  try {
+    const db = await openUploadDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).delete(id);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function resetWorker(err) {
@@ -111,6 +204,15 @@ export async function fetchSessionsCompat(onStatus) {
     return { sessions: getAllBrowserSessions(), mode: "browser" };
   }
 
+  const savedRows = await idbLoadUploads();
+  browserUploadedMetas = [];
+  for (const row of savedRows) {
+    if (row?.id && row?.trajectory && row?.meta) {
+      browserTrajectories.set(row.id, row.trajectory);
+      browserUploadedMetas.push(row.meta);
+    }
+  }
+
   try {
     const res = await fetch("./demos.json", { cache: "no-store" });
     if (res.ok && isJsonResponse(res)) {
@@ -157,6 +259,18 @@ export async function uploadFileCompat(file, onStatus) {
     );
     browserTrajectories.set(result.trajectory.id, result.trajectory);
     browserUploadedMetas.unshift(result.meta);
+    if (browserUploadedMetas.length > MAX_SAVED_UPLOADS) {
+      const evicted = browserUploadedMetas.splice(MAX_SAVED_UPLOADS);
+      for (const old of evicted) {
+        browserTrajectories.delete(old.id);
+      }
+    }
+    await idbSaveUpload({
+      id: result.trajectory.id,
+      meta: result.meta,
+      trajectory: result.trajectory,
+      savedAt: Date.now(),
+    });
     return { id: result.trajectory.id, trajectory: result.trajectory };
   }
 
@@ -178,6 +292,14 @@ export async function uploadFileCompat(file, onStatus) {
     throw new Error(err.error || res.statusText);
   }
   return res.json();
+}
+
+export async function deleteUploadedSessionCompat(id) {
+  if (runtimeMode !== "browser") return false;
+  browserTrajectories.delete(id);
+  browserUploadedMetas = browserUploadedMetas.filter((m) => m.id !== id);
+  await idbDeleteUpload(id);
+  return true;
 }
 
 export function getRuntimeMode() {

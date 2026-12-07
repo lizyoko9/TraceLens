@@ -37,6 +37,14 @@ Instead of grepping raw `.jsonl` / `.jsonl.zst` files, TraceLens normalizes agen
 
 ### Run Locally
 
+One-liner with [`uv`](https://docs.astral.sh/uv/) (no clone required):
+
+```bash
+uvx --from git+https://github.com/lizyoko9/TraceLens tracelens
+```
+
+Or run directly from a local clone:
+
 ```bash
 python3 server.py --host 127.0.0.1 --port 8765
 ```
