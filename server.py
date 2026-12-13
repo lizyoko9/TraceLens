@@ -32,6 +32,7 @@ from samples import get_builtin_demos
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 HOME = os.path.expanduser("~")
 CODEX_ROOTS = [
@@ -336,6 +337,63 @@ def handle_upload_payload(filename: str, raw_bytes: bytes) -> dict[str, Any]:
     return traj
 
 
+def _parse_host_header(host_header: str) -> tuple[str | None, int | None]:
+    raw = (host_header or "").strip()
+    if not raw or any(ch in raw for ch in (" ", "\t", "\r", "\n", "/", "\\", "@", "?", "#")):
+        return None, None
+    try:
+        parsed = urllib.parse.urlsplit(f"http://{raw}")
+        if parsed.username is not None or parsed.password is not None:
+            return None, None
+        if parsed.path or parsed.query or parsed.fragment:
+            return None, None
+        port = parsed.port
+    except ValueError:
+        return None, None
+    return (parsed.hostname.lower() if parsed.hostname else None), port
+
+
+def _is_loopback_bind(bind_host: str) -> bool:
+    return (bind_host or "").strip().lower() in LOOPBACK_HOSTS
+
+
+def _is_request_host_origin_allowed(
+    host_header: str | None,
+    origin_header: str | None,
+    bind_host: str,
+    server_port: int,
+) -> bool:
+    """Block DNS rebinding and cross-origin requests when bound to loopback."""
+    if not _is_loopback_bind(bind_host):
+        return True
+
+    hostname, host_port = _parse_host_header(host_header or "")
+    if hostname not in LOOPBACK_HOSTS:
+        return False
+
+    if origin_header is not None:
+        raw_origin = origin_header.strip()
+        if not raw_origin or raw_origin.lower() == "null":
+            return False
+        try:
+            parsed = urllib.parse.urlsplit(raw_origin)
+            if parsed.scheme not in ("http", "https"):
+                return False
+            origin_host = parsed.hostname.lower() if parsed.hostname else None
+            if origin_host not in LOOPBACK_HOSTS:
+                return False
+            origin_port = parsed.port
+            if origin_port is None:
+                origin_port = 443 if parsed.scheme == "https" else 80
+            expected_port = host_port if host_port is not None else server_port
+            if origin_port != expected_port:
+                return False
+        except ValueError:
+            return False
+
+    return True
+
+
 class TrajectoryHandler(BaseHTTPRequestHandler):
     server_version = "TraceLens/1.0"
 
@@ -355,7 +413,23 @@ class TrajectoryHandler(BaseHTTPRequestHandler):
     def _send_error_json(self, status: int, msg: str) -> None:
         self._send_json({"error": msg}, status=status)
 
+    def _check_local_access(self) -> bool:
+        addr = getattr(self.server, "server_address", ("127.0.0.1", 8765))
+        bind_host = str(addr[0]) if len(addr) >= 1 else "127.0.0.1"
+        server_port = int(addr[1]) if len(addr) >= 2 else 8765
+        ok = _is_request_host_origin_allowed(
+            self.headers.get("Host"),
+            self.headers.get("Origin"),
+            bind_host,
+            server_port,
+        )
+        if not ok:
+            self._send_error_json(HTTPStatus.FORBIDDEN, "Forbidden: invalid Host or Origin header")
+        return ok
+
     def do_GET(self) -> None:
+        if not self._check_local_access():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -406,6 +480,8 @@ class TrajectoryHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:
+        if not self._check_local_access():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path != "/api/upload":
             self._send_error_json(404, "Unknown endpoint")

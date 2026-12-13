@@ -766,6 +766,7 @@ def parse_claude_records(
     turns: list[dict[str, Any]] = []
     current_turn: dict[str, Any] | None = None
     pending_calls: dict[str, dict[str, Any]] = {}
+    counted_usage_by_msg_id: dict[str, tuple[dict[str, Any], dict[str, int]]] = {}
     cost_usd: float | None = None
     seen_title: str | None = None
 
@@ -939,6 +940,7 @@ def parse_claude_records(
                     turn["model"] = model
 
             usage = msg.get("usage") if isinstance(msg.get("usage"), dict) else None
+            msg_id = msg.get("id") if isinstance(msg.get("id"), str) and msg.get("id") else None
             step_tokens = None
             if usage:
                 inp = int(usage.get("input_tokens", 0) or 0)
@@ -946,7 +948,7 @@ def parse_claude_records(
                 cr = int(usage.get("cache_read_input_tokens", 0) or 0)
                 out = int(usage.get("output_tokens", 0) or 0)
                 reason = int((usage.get("output_tokens_details") or {}).get("thinking_tokens", 0) or 0)
-                step_tokens = {
+                parsed_tokens = {
                     "input": inp,
                     "cached": cr,
                     "cacheCreation": cc,
@@ -954,8 +956,18 @@ def parse_claude_records(
                     "reasoning": reason,
                     "total": inp + cc + cr + out,
                 }
-                for k, v in step_tokens.items():
-                    turn["tokens"][k] += v
+                if msg_id and msg_id in counted_usage_by_msg_id:
+                    prev_turn, prev_tokens = counted_usage_by_msg_id[msg_id]
+                    for k, v in parsed_tokens.items():
+                        prev_turn["tokens"][k] += v - prev_tokens[k]
+                    prev_tokens.update(parsed_tokens)
+                    step_tokens = None
+                else:
+                    step_tokens = parsed_tokens
+                    for k, v in step_tokens.items():
+                        turn["tokens"][k] += v
+                    if msg_id:
+                        counted_usage_by_msg_id[msg_id] = (turn, step_tokens)
 
             blocks = msg.get("content")
             if isinstance(blocks, str):

@@ -1,4 +1,5 @@
 import base64
+import http.client
 import json
 import os
 import subprocess
@@ -13,7 +14,13 @@ sys.path.insert(0, ROOT)
 from parsers import detect_agent_format, parse_jsonl_text, parse_records, parse_text_payload, parse_trajectory_file, trajectory_to_session_meta
 from samples import SAMPLE_CLAUDE_LINES, SAMPLE_CODEX_LINES
 from scripts.build_static import build_static
-from server import discover_sessions, get_trajectory_by_id, handle_upload_payload, TrajectoryHandler
+from server import (
+    _is_request_host_origin_allowed,
+    discover_sessions,
+    get_trajectory_by_id,
+    handle_upload_payload,
+    TrajectoryHandler,
+)
 from http.server import ThreadingHTTPServer
 import tempfile
 
@@ -131,6 +138,112 @@ class TestTrajectoryParsers(unittest.TestCase):
             self.assertIn("./styles.css", html)
             self.assertIn("./app.js", html)
 
+    def test_claude_deduplicates_usage_per_message_id(self):
+        repeated_usage = {
+            "input_tokens": 100,
+            "cache_creation_input_tokens": 500,
+            "cache_read_input_tokens": 2000,
+            "output_tokens": 50,
+        }
+        final_usage = {
+            "input_tokens": 100,
+            "cache_creation_input_tokens": 500,
+            "cache_read_input_tokens": 2000,
+            "output_tokens": 140,
+        }
+        lines = [
+            json.dumps({
+                "type": "user",
+                "sessionId": "s-dedup",
+                "timestamp": "2026-12-12T10:00:00Z",
+                "message": {"role": "user", "content": "Check files"},
+            }),
+            json.dumps({
+                "type": "assistant",
+                "sessionId": "s-dedup",
+                "timestamp": "2026-12-12T10:00:01Z",
+                "message": {
+                    "id": "msg_01",
+                    "model": "claude-sonnet-4-6",
+                    "role": "assistant",
+                    "usage": repeated_usage,
+                    "content": [{"type": "thinking", "thinking": "Inspect two files."}],
+                },
+            }),
+            json.dumps({
+                "type": "assistant",
+                "sessionId": "s-dedup",
+                "timestamp": "2026-12-12T10:00:01Z",
+                "message": {
+                    "id": "msg_01",
+                    "model": "claude-sonnet-4-6",
+                    "role": "assistant",
+                    "usage": repeated_usage,
+                    "content": [{"type": "text", "text": "Reading both files now."}],
+                },
+            }),
+            json.dumps({
+                "type": "assistant",
+                "sessionId": "s-dedup",
+                "timestamp": "2026-12-12T10:00:02Z",
+                "message": {
+                    "id": "msg_01",
+                    "model": "claude-sonnet-4-6",
+                    "role": "assistant",
+                    "usage": repeated_usage,
+                    "content": [{"type": "tool_use", "id": "tu_1", "name": "Read", "input": {"file_path": "a.py"}}],
+                },
+            }),
+            json.dumps({
+                "type": "assistant",
+                "sessionId": "s-dedup",
+                "timestamp": "2026-12-12T10:00:02Z",
+                "message": {
+                    "id": "msg_01",
+                    "model": "claude-sonnet-4-6",
+                    "role": "assistant",
+                    "usage": final_usage,
+                    "content": [{"type": "tool_use", "id": "tu_2", "name": "Read", "input": {"file_path": "b.py"}}],
+                },
+            }),
+            json.dumps({
+                "type": "assistant",
+                "sessionId": "s-dedup",
+                "timestamp": "2026-12-12T10:00:04Z",
+                "message": {
+                    "id": "msg_02",
+                    "model": "claude-sonnet-4-6",
+                    "role": "assistant",
+                    "usage": {"input_tokens": 20, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 2700, "output_tokens": 60},
+                    "content": [{"type": "text", "text": "Done."}],
+                },
+            }),
+        ]
+        traj = parse_records(parse_jsonl_text(lines), "test:claude-dedup", "claude.jsonl", 1024)
+        totals = traj["summary"]["totalTokens"]
+        # msg_01 counted once with final_usage (100+500+2000+140=2740) + msg_02 (20+0+2700+60=2780)
+        self.assertEqual(totals["input"], 120)
+        self.assertEqual(totals["cacheCreation"], 500)
+        self.assertEqual(totals["cached"], 4700)
+        self.assertEqual(totals["output"], 200)
+        self.assertEqual(totals["total"], 5520)
+
+    def test_host_origin_validation_helper(self):
+        self.assertTrue(_is_request_host_origin_allowed("127.0.0.1:8765", None, "127.0.0.1", 8765))
+        self.assertTrue(_is_request_host_origin_allowed("localhost:8765", "http://localhost:8765", "127.0.0.1", 8765))
+        self.assertTrue(_is_request_host_origin_allowed("[::1]:8765", "http://[::1]:8765", "127.0.0.1", 8765))
+        # SSH port-forwarding case where Host and Origin share forwarded port
+        self.assertTrue(_is_request_host_origin_allowed("127.0.0.1:9999", "http://127.0.0.1:9999", "127.0.0.1", 8765))
+        # DNS rebinding and cross-origin attacks blocked on loopback
+        self.assertFalse(_is_request_host_origin_allowed("evil.example:8765", None, "127.0.0.1", 8765))
+        self.assertFalse(_is_request_host_origin_allowed("127.0.0.1.evil.example:8765", None, "127.0.0.1", 8765))
+        self.assertFalse(_is_request_host_origin_allowed("", None, "127.0.0.1", 8765))
+        self.assertFalse(_is_request_host_origin_allowed("127.0.0.1:8765", "https://evil.example", "127.0.0.1", 8765))
+        self.assertFalse(_is_request_host_origin_allowed("127.0.0.1:8765", "null", "127.0.0.1", 8765))
+        self.assertFalse(_is_request_host_origin_allowed("127.0.0.1:8765", "http://localhost:3000", "127.0.0.1", 8765))
+        # Explicit non-loopback bind allows external Host
+        self.assertTrue(_is_request_host_origin_allowed("tracelens.example.com", None, "0.0.0.0", 8765))
+
     def test_local_real_sessions_discovery_and_parse(self):
         sessions = discover_sessions()
         self.assertGreaterEqual(len(sessions), 2)
@@ -184,6 +297,54 @@ class TestHTTPServer(unittest.TestCase):
             up = json.loads(r.read())
             self.assertTrue(up["id"].startswith("upload:"))
             self.assertEqual(up["trajectory"]["agent"], "claude")
+
+    def test_dns_rebinding_and_origin_protection(self):
+        # Malicious Host header (DNS rebinding) rejected on GET
+        conn = http.client.HTTPConnection("127.0.0.1", self.port)
+        conn.request("GET", "/api/sessions", headers={"Host": f"evil.example:{self.port}"})
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 403)
+        conn.close()
+
+        # Malicious Host header rejected on POST
+        conn = http.client.HTTPConnection("127.0.0.1", self.port)
+        body = json.dumps({"filename": "x.jsonl", "content": "{}"}).encode("utf-8")
+        conn.request(
+            "POST",
+            "/api/upload",
+            body=body,
+            headers={"Host": f"evil.example:{self.port}", "Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 403)
+        conn.close()
+
+        # Cross-origin / wrong-port Origin rejected on GET
+        conn = http.client.HTTPConnection("127.0.0.1", self.port)
+        conn.request(
+            "GET",
+            "/api/sessions",
+            headers={"Host": f"127.0.0.1:{self.port}", "Origin": "https://evil.example"},
+        )
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 403)
+        conn.close()
+
+        # Valid localhost Host + same-port Origin allowed
+        conn = http.client.HTTPConnection("127.0.0.1", self.port)
+        conn.request(
+            "GET",
+            "/api/health",
+            headers={"Host": f"localhost:{self.port}", "Origin": f"http://localhost:{self.port}"},
+        )
+        resp = conn.getresponse()
+        payload = json.loads(resp.read())
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(payload["ok"])
+        conn.close()
 
 
 if __name__ == "__main__":
